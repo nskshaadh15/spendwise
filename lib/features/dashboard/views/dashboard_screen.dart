@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -59,13 +60,7 @@ class DashboardScreen extends StatelessWidget {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Transaction entry will be implemented next.',
-                        ),
-                      ),
-                    );
+                    context.push('/transactions');
                   },
                   icon: const Icon(Icons.add),
                   label: const Text('Add New Transaction'),

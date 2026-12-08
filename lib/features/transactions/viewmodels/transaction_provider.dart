@@ -15,32 +15,35 @@ final transactionsProvider =
     );
 
 class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
-  late final TransactionRepository _repository;
-
   @override
-  Future<List<TransactionModel>> build() async {
-    _repository = ref.read(transactionRepositoryProvider);
-    return _repository.getTransactions();
+  Future<List<TransactionModel>> build() {
+    return ref.read(transactionRepositoryProvider).getTransactions();
   }
 
-  // Add transaction
+  // CREATE
   Future<void> addTransaction(TransactionModel transaction) async {
-    await _repository.addTransaction(transaction);
-    ref.invalidateSelf();
-    await future;
+    final repository = ref.read(transactionRepositoryProvider);
+
+    await repository.addTransaction(transaction);
+
+    state = AsyncData(await repository.getTransactions());
   }
 
-  // Update transaction
+  // UPDATE
   Future<void> updateTransaction(TransactionModel transaction) async {
-    await _repository.updateTransaction(transaction);
-    ref.invalidateSelf();
-    await future;
+    final repository = ref.read(transactionRepositoryProvider);
+
+    await repository.updateTransaction(transaction);
+
+    state = AsyncData(await repository.getTransactions());
   }
 
-  // Delete transaction
+  // DELETE
   Future<void> deleteTransaction(int id) async {
-    await _repository.deleteTransaction(id);
-    ref.invalidateSelf();
-    await future;
+    final repository = ref.read(transactionRepositoryProvider);
+
+    await repository.deleteTransaction(id);
+
+    state = AsyncData(await repository.getTransactions());
   }
 }

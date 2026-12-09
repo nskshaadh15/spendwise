@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../transactions/viewmodels/transaction_provider.dart';
 
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
   static const Color primary = Color(0xFF3157D5);
@@ -9,73 +11,152 @@ class DashboardScreen extends StatelessWidget {
   static const Color incomeColor = Color(0xFF159B70);
   static const Color expenseColor = Color(0xFFE35D6A);
 
+  String _formatAmount(double amount) {
+    return 'LKR ${amount.toStringAsFixed(2)}';
+  }
+
+  String _formatDate(DateTime date) {
+    final now = DateTime.now();
+
+    if (date.year == now.year &&
+        date.month == now.month &&
+        date.day == now.day) {
+      return 'Today';
+    }
+
+    final yesterday = now.subtract(const Duration(days: 1));
+
+    if (date.year == yesterday.year &&
+        date.month == yesterday.month &&
+        date.day == yesterday.day) {
+      return 'Yesterday';
+    }
+
+    return '${date.day}/${date.month}/${date.year}';
+  }
+
+  IconData _categoryIcon(String category) {
+    switch (category.toLowerCase()) {
+      case 'food':
+        return Icons.restaurant;
+      case 'transport':
+        return Icons.directions_bus_outlined;
+      case 'shopping':
+        return Icons.shopping_bag_outlined;
+      case 'salary':
+        return Icons.account_balance_wallet_outlined;
+      case 'bills':
+        return Icons.receipt_long_outlined;
+      case 'entertainment':
+        return Icons.movie_outlined;
+      case 'health':
+        return Icons.medical_services_outlined;
+      default:
+        return Icons.receipt_long_outlined;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final transactionsAsync = ref.watch(transactionsProvider);
+
     return Scaffold(
       backgroundColor: background,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(),
-              const SizedBox(height: 28),
-              _buildBalanceCard(),
-              const SizedBox(height: 20),
-              _buildFinancialSummary(),
-              const SizedBox(height: 28),
-              _buildSectionHeader('Monthly Overview'),
-              const SizedBox(height: 14),
-              _buildMonthlyOverview(),
-              const SizedBox(height: 28),
-              _buildSectionHeader('Recent Transactions'),
-              const SizedBox(height: 14),
-              const TransactionItem(
-                title: 'Grocery Shopping',
-                category: 'Food & Groceries',
-                date: 'Today',
-                amount: '- LKR 4,500.00',
-                icon: Icons.shopping_bag_outlined,
-                isIncome: false,
-              ),
-              const TransactionItem(
-                title: 'Monthly Salary',
-                category: 'Salary',
-                date: 'Yesterday',
-                amount: '+ LKR 85,000.00',
-                icon: Icons.account_balance_wallet_outlined,
-                isIncome: true,
-              ),
-              const TransactionItem(
-                title: 'Transportation',
-                category: 'Travel',
-                date: 'Yesterday',
-                amount: '- LKR 1,200.00',
-                icon: Icons.directions_bus_outlined,
-                isIncome: false,
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    context.push('/transactions');
-                  },
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add New Transaction'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: primary,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    side: const BorderSide(color: primary),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+        child: transactionsAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, stackTrace) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text('Unable to load dashboard: $error'),
+            ),
+          ),
+          data: (transactions) {
+            final income = transactions
+                .where((t) => t.type == 'income')
+                .fold<double>(0, (sum, t) => sum + t.amount);
+
+            final expenses = transactions
+                .where((t) => t.type == 'expense')
+                .fold<double>(0, (sum, t) => sum + t.amount);
+
+            final balance = income - expenses;
+
+            final now = DateTime.now();
+
+            final monthlyExpenses = transactions
+                .where(
+                  (t) =>
+                      t.type == 'expense' &&
+                      t.date.year == now.year &&
+                      t.date.month == now.month,
+                )
+                .fold<double>(0, (sum, t) => sum + t.amount);
+
+            final recentTransactions = transactions.take(3).toList();
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildHeader(),
+                  const SizedBox(height: 28),
+
+                  _buildBalanceCard(balance),
+                  const SizedBox(height: 20),
+
+                  _buildFinancialSummary(income, expenses),
+                  const SizedBox(height: 28),
+
+                  _buildSectionHeader('Monthly Overview'),
+                  const SizedBox(height: 14),
+
+                  _buildMonthlyOverview(monthlyExpenses),
+                  const SizedBox(height: 28),
+
+                  _buildSectionHeader('Recent Transactions'),
+                  const SizedBox(height: 14),
+
+                  if (recentTransactions.isEmpty)
+                    _buildEmptyTransactions()
+                  else
+                    ...recentTransactions.map(
+                      (transaction) => TransactionItem(
+                        title: transaction.title,
+                        category: transaction.category,
+                        date: _formatDate(transaction.date),
+                        amount:
+                            '${transaction.type == 'income' ? '+' : '-'} ${_formatAmount(transaction.amount)}',
+                        icon: _categoryIcon(transaction.category),
+                        isIncome: transaction.type == 'income',
+                      ),
+                    ),
+
+                  const SizedBox(height: 24),
+
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        context.push('/transactions');
+                      },
+                      icon: const Icon(Icons.add),
+                      label: const Text('View All Transactions'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: primary,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        side: const BorderSide(color: primary),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
@@ -84,16 +165,16 @@ class DashboardScreen extends StatelessWidget {
   Widget _buildHeader() {
     return Row(
       children: [
-        Expanded(
+        const Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Welcome back,',
                 style: TextStyle(fontSize: 14, color: Color(0xFF7B8497)),
               ),
-              const SizedBox(height: 4),
-              const Text(
+              SizedBox(height: 4),
+              Text(
                 'Your Finances',
                 style: TextStyle(
                   fontSize: 25,
@@ -120,7 +201,7 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildBalanceCard() {
+  Widget _buildBalanceCard(double balance) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(24),
@@ -140,9 +221,9 @@ class DashboardScreen extends StatelessWidget {
             style: TextStyle(color: Colors.white70, fontSize: 14),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'LKR 125,300.00',
-            style: TextStyle(
+          Text(
+            _formatAmount(balance),
+            style: const TextStyle(
               color: Colors.white,
               fontSize: 29,
               fontWeight: FontWeight.bold,
@@ -156,7 +237,7 @@ class DashboardScreen extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
             ),
             child: const Text(
-              'Available balance',
+              'Income minus expenses',
               style: TextStyle(color: Colors.white, fontSize: 12),
             ),
           ),
@@ -165,13 +246,13 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildFinancialSummary() {
+  Widget _buildFinancialSummary(double income, double expenses) {
     return Row(
       children: [
         Expanded(
           child: SummaryCard(
             title: 'Income',
-            amount: 'LKR 95,000',
+            amount: _formatAmount(income),
             icon: Icons.arrow_downward_rounded,
             color: incomeColor,
           ),
@@ -180,7 +261,7 @@ class DashboardScreen extends StatelessWidget {
         Expanded(
           child: SummaryCard(
             title: 'Expenses',
-            amount: 'LKR 32,500',
+            amount: _formatAmount(expenses),
             icon: Icons.arrow_upward_rounded,
             color: expenseColor,
           ),
@@ -200,8 +281,9 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildMonthlyOverview() {
+  Widget _buildMonthlyOverview(double monthlyExpenses) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -210,37 +292,53 @@ class DashboardScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Monthly spending',
-                style: TextStyle(fontSize: 14, color: Color(0xFF7B8497)),
-              ),
-              const Text(
-                '38%',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: primary,
-                ),
-              ),
-            ],
+          const Text(
+            'Monthly spending',
+            style: TextStyle(fontSize: 14, color: Color(0xFF7B8497)),
           ),
-          const SizedBox(height: 16),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: const LinearProgressIndicator(
-              value: 0.38,
-              minHeight: 10,
-              backgroundColor: Color(0xFFE9EDF5),
+          const SizedBox(height: 12),
+          Text(
+            _formatAmount(monthlyExpenses),
+            style: const TextStyle(
+              fontSize: 23,
+              fontWeight: FontWeight.bold,
               color: primary,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           const Text(
-            'LKR 32,500 spent this month',
+            'Total expenses recorded this month',
             style: TextStyle(fontSize: 12, color: Color(0xFF7B8497)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyTransactions() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: const Column(
+        children: [
+          Icon(Icons.receipt_long_outlined, size: 40, color: Color(0xFF8992A5)),
+          SizedBox(height: 10),
+          Text(
+            'No transactions yet',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF18233B),
+            ),
+          ),
+          SizedBox(height: 5),
+          Text(
+            'Your recent transactions will appear here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: Color(0xFF8992A5)),
           ),
         ],
       ),

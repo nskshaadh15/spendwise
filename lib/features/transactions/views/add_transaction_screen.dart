@@ -2,7 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/models/transaction_model.dart';
+import '../../../data/models/category_model.dart';
+import '../../categories/viewmodels/category_provider.dart';
 import '../viewmodels/transaction_provider.dart';
+
+import 'package:go_router/go_router.dart';
 
 class AddTransactionScreen extends ConsumerStatefulWidget {
   final TransactionModel? transaction;
@@ -26,17 +30,6 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   late DateTime _selectedDate;
 
   bool _isSaving = false;
-
-  final List<String> _categories = [
-    'Food',
-    'Transport',
-    'Shopping',
-    'Salary',
-    'Bills',
-    'Entertainment',
-    'Health',
-    'Other',
-  ];
 
   @override
   void initState() {
@@ -67,6 +60,13 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
 
   Future<void> _saveTransaction() async {
     if (!_formKey.currentState!.validate()) return;
+
+    if (_category.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a category.')),
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
 
@@ -138,6 +138,22 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   Widget build(BuildContext context) {
     final isEditing = widget.transaction != null;
 
+    final categoriesAsync = ref.watch(categoriesProvider);
+
+    final allCategories = categoriesAsync.asData?.value ?? <CategoryModel>[];
+
+    final categoriesForType = allCategories
+        .where((category) => category.type == _type)
+        .map((category) => category.name)
+        .toList();
+
+    // Preserve an old transaction category if it was deleted.
+    final availableCategories = [...categoriesForType];
+
+    if (_category.isNotEmpty && !availableCategories.contains(_category)) {
+      availableCategories.insert(0, _category);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(isEditing ? 'Edit Transaction' : 'Add Transaction'),
@@ -170,7 +186,18 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                 ],
                 selected: {_type},
                 onSelectionChanged: (selection) {
-                  setState(() => _type = selection.first);
+                  final newType = selection.first;
+
+                  final newCategories = allCategories
+                      .where((category) => category.type == newType)
+                      .toList();
+
+                  setState(() {
+                    _type = newType;
+                    _category = newCategories.isNotEmpty
+                        ? newCategories.first.name
+                        : '';
+                  });
                 },
               ),
 
@@ -233,20 +260,58 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
               ),
               const SizedBox(height: 8),
 
-              DropdownButtonFormField<String>(
-                initialValue: _category,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
-                items: _categories.map((category) {
-                  return DropdownMenuItem(
-                    value: category,
-                    child: Text(category),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() => _category = value);
-                  }
-                },
+              if (categoriesAsync.hasError)
+                Text(
+                  'Unable to load categories: ${categoriesAsync.error}',
+                  style: const TextStyle(color: Colors.red),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  key: ValueKey('$_type-$_category'),
+                  initialValue: availableCategories.contains(_category)
+                      ? _category
+                      : null,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                  ),
+                  hint: Text(
+                    categoriesAsync.isLoading
+                        ? 'Loading categories...'
+                        : 'Select a category',
+                  ),
+                  items: availableCategories.map((category) {
+                    return DropdownMenuItem<String>(
+                      value: category,
+                      child: Text(category),
+                    );
+                  }).toList(),
+                  onChanged:
+                      categoriesAsync.isLoading || availableCategories.isEmpty
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            setState(() => _category = value);
+                          }
+                        },
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Please select a category';
+                    }
+                    return null;
+                  },
+                ),
+
+              const SizedBox(height: 20),
+
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () {
+                    context.push('/categories');
+                  },
+                  icon: const Icon(Icons.settings),
+                  label: const Text('Manage Categories'),
+                ),
               ),
 
               const SizedBox(height: 20),

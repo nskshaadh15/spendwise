@@ -39,7 +39,7 @@ dependencies:
   go_router: ^18.1.5
   sqflite: ^2.4.6
   path: ^1.9.1
-  supabase_flutter: ^2.18.3
+  supabase_flutter: ^2.18.4
 
 dev_dependencies:
   flutter_test:

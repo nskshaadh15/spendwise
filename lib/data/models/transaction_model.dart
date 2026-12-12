@@ -1,5 +1,6 @@
 class TransactionModel {
   final int? id;
+  final String? userId;
   final String title;
   final double amount;
   final String type;
@@ -9,6 +10,7 @@ class TransactionModel {
 
   const TransactionModel({
     this.id,
+    this.userId,
     required this.title,
     required this.amount,
     required this.type,
@@ -17,10 +19,10 @@ class TransactionModel {
     this.note,
   });
 
-  // Convert transaction data into a Map for SQLite.
   Map<String, dynamic> toMap() {
     return {
       'id': id,
+      'user_id': userId,
       'title': title,
       'amount': amount,
       'type': type,
@@ -30,10 +32,10 @@ class TransactionModel {
     };
   }
 
-  // Convert a SQLite Map into a TransactionModel.
   factory TransactionModel.fromMap(Map<String, dynamic> map) {
     return TransactionModel(
       id: map['id'] as int?,
+      userId: map['user_id'] as String?,
       title: map['title'] as String,
       amount: (map['amount'] as num).toDouble(),
       type: map['type'] as String,

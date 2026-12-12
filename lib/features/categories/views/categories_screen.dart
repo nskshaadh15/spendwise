@@ -16,81 +16,82 @@ class CategoriesScreen extends ConsumerWidget {
 
     String selectedType = category?.type ?? 'expense';
 
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: Text(category == null ? 'Add Category' : 'Edit Category'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(
-                      labelText: 'Category Name',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedType,
-                    decoration: const InputDecoration(
-                      labelText: 'Category Type',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'expense',
-                        child: Text('Expense'),
+    try {
+      final result = await showDialog<Map<String, String>>(
+        context: context,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                title: Text(
+                  category == null ? 'Add Category' : 'Edit Category',
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Category Name',
+                        border: OutlineInputBorder(),
                       ),
-                      DropdownMenuItem(value: 'income', child: Text('Income')),
-                    ],
-                    onChanged: category == null
-                        ? (value) {
-                            if (value != null) {
-                              setDialogState(() {
-                                selectedType = value;
-                              });
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedType,
+                      decoration: const InputDecoration(
+                        labelText: 'Category Type',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'expense',
+                          child: Text('Expense'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'income',
+                          child: Text('Income'),
+                        ),
+                      ],
+                      onChanged: category == null
+                          ? (value) {
+                              if (value != null) {
+                                setDialogState(() {
+                                  selectedType = value;
+                                });
+                              }
                             }
-                          }
-                        : null,
+                          : null,
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () {
+                      final name = nameController.text.trim();
+
+                      if (name.isEmpty) return;
+
+                      Navigator.pop(dialogContext, {
+                        'name': name,
+                        'type': selectedType,
+                      });
+                    },
+                    child: Text(category == null ? 'Add' : 'Save'),
                   ),
                 ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    final name = nameController.text.trim();
+              );
+            },
+          );
+        },
+      );
 
-                    if (name.isEmpty) {
-                      return;
-                    }
+      if (result == null || !context.mounted) return;
 
-                    Navigator.pop(dialogContext, {
-                      'name': name,
-                      'type': selectedType,
-                    });
-                  },
-                  child: Text(category == null ? 'Add' : 'Save'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    nameController.dispose();
-
-    if (result == null) return;
-
-    try {
       final notifier = ref.read(categoriesProvider.notifier);
 
       if (category == null) {
@@ -124,6 +125,8 @@ class CategoriesScreen extends ConsumerWidget {
 
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      nameController.dispose();
     }
   }
 
@@ -178,10 +181,6 @@ class CategoriesScreen extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stackTrace) => Center(child: Text('Error: $error')),
         data: (categories) {
-          if (categories.isEmpty) {
-            return const Center(child: Text('No categories found.'));
-          }
-
           final expenseCategories = categories
               .where((category) => category.type == 'expense')
               .toList();

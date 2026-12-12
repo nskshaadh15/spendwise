@@ -15,27 +15,47 @@ final budgetsProvider =
 class BudgetsNotifier extends AsyncNotifier<List<BudgetModel>> {
   late BudgetRepository _repository;
 
+  late int _selectedMonth;
+  late int _selectedYear;
+
   @override
   Future<List<BudgetModel>> build() async {
     _repository = ref.read(budgetRepositoryProvider);
 
     final now = DateTime.now();
 
-    return _repository.getBudgets(month: now.month, year: now.year);
+    _selectedMonth = now.month;
+    _selectedYear = now.year;
+
+    return _repository.getBudgets(month: _selectedMonth, year: _selectedYear);
+  }
+
+  Future<void> loadBudgets({required int month, required int year}) async {
+    _selectedMonth = month;
+    _selectedYear = year;
+
+    state = const AsyncLoading();
+
+    state = await AsyncValue.guard(
+      () => _repository.getBudgets(month: _selectedMonth, year: _selectedYear),
+    );
   }
 
   Future<void> addBudget(BudgetModel budget) async {
     await _repository.addBudget(budget);
-    await refreshBudgets();
+
+    await loadBudgets(month: budget.month, year: budget.year);
   }
 
   Future<void> updateBudget(BudgetModel budget) async {
     await _repository.updateBudget(budget);
-    await refreshBudgets();
+
+    await loadBudgets(month: budget.month, year: budget.year);
   }
 
   Future<void> deleteBudget(int id) async {
     await _repository.deleteBudget(id);
+
     await refreshBudgets();
   }
 
@@ -52,12 +72,6 @@ class BudgetsNotifier extends AsyncNotifier<List<BudgetModel>> {
   }
 
   Future<void> refreshBudgets() async {
-    final now = DateTime.now();
-
-    state = const AsyncLoading();
-
-    state = await AsyncValue.guard(
-      () => _repository.getBudgets(month: now.month, year: now.year),
-    );
+    await loadBudgets(month: _selectedMonth, year: _selectedYear);
   }
 }

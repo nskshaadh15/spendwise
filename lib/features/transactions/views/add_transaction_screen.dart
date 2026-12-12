@@ -30,6 +30,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   late DateTime _selectedDate;
 
   bool _isSaving = false;
+  bool _isCategoryExpanded = false;
 
   @override
   void initState() {
@@ -197,6 +198,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                     _category = newCategories.isNotEmpty
                         ? newCategories.first.name
                         : '';
+                    _isCategoryExpanded = false;
                   });
                 },
               ),
@@ -266,39 +268,98 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   style: const TextStyle(color: Colors.red),
                 )
               else
-                DropdownButtonFormField<String>(
-                  key: ValueKey('$_type-$_category'),
-                  initialValue: availableCategories.contains(_category)
-                      ? _category
-                      : null,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                  ),
-                  hint: Text(
-                    categoriesAsync.isLoading
-                        ? 'Loading categories...'
-                        : 'Select a category',
-                  ),
-                  items: availableCategories.map((category) {
-                    return DropdownMenuItem<String>(
-                      value: category,
-                      child: Text(category),
-                    );
-                  }).toList(),
-                  onChanged:
-                      categoriesAsync.isLoading || availableCategories.isEmpty
-                      ? null
-                      : (value) {
-                          if (value != null) {
-                            setState(() => _category = value);
-                          }
-                        },
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please select a category';
-                    }
-                    return null;
-                  },
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
+                      onTap:
+                          categoriesAsync.isLoading ||
+                              availableCategories.isEmpty
+                          ? null
+                          : () {
+                              setState(() {
+                                _isCategoryExpanded = !_isCategoryExpanded;
+                              });
+                            },
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 16,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                categoriesAsync.isLoading
+                                    ? 'Loading categories...'
+                                    : _category.isEmpty
+                                    ? 'Select a category'
+                                    : _category,
+                              ),
+                            ),
+                            Icon(
+                              _isCategoryExpanded
+                                  ? Icons.keyboard_arrow_up
+                                  : Icons.keyboard_arrow_down,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      height: _isCategoryExpanded ? 220 : 0,
+                      margin: EdgeInsets.only(top: _isCategoryExpanded ? 6 : 0),
+                      child: _isCategoryExpanded
+                          ? Container(
+                              decoration: BoxDecoration(
+                                border: Border.all(color: Colors.grey.shade400),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: ListView.builder(
+                                padding: EdgeInsets.zero,
+                                itemCount: availableCategories.length,
+                                itemBuilder: (context, index) {
+                                  final category = availableCategories[index];
+
+                                  return ListTile(
+                                    dense: true,
+                                    title: Text(category),
+                                    trailing: _category == category
+                                        ? const Icon(
+                                            Icons.check,
+                                            color: Colors.blue,
+                                          )
+                                        : null,
+                                    onTap: () {
+                                      setState(() {
+                                        _category = category;
+                                        _isCategoryExpanded = false;
+                                      });
+                                    },
+                                  );
+                                },
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+
+                    if (_category.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Please select a category',
+                          style: TextStyle(color: Colors.red, fontSize: 12),
+                        ),
+                      ),
+                  ],
                 ),
 
               const SizedBox(height: 20),

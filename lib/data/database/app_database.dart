@@ -9,7 +9,7 @@ class AppDatabase {
   static Database? _database;
 
   Future<Database> get database async {
-    if (_database != null) {
+    if (_database != null && _database!.isOpen) {
       return _database!;
     }
 
@@ -21,14 +21,15 @@ class AppDatabase {
     final databasePath = await getDatabasesPath();
     final path = join(databasePath, 'spendwise.db');
 
-    return await openDatabase(
+    return openDatabase(
       path,
-      version: 3,
+      version: 4,
 
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE financial_transactions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT,
             title TEXT NOT NULL,
             amount REAL NOT NULL,
             type TEXT NOT NULL,
@@ -39,18 +40,61 @@ class AppDatabase {
         ''');
 
         await _createCategoriesTable(db);
-        await _insertDefaultCategories(db);
+
         await _createBudgetsTable(db);
       },
 
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createCategoriesTable(db);
-          await _insertDefaultCategories(db);
         }
 
         if (oldVersion < 3) {
           await _createBudgetsTable(db);
+        }
+
+        if (oldVersion < 4) {
+          // Transactions: preserve existing records.
+          await db.execute(
+            'ALTER TABLE financial_transactions ADD COLUMN user_id TEXT',
+          );
+
+          // Categories: rebuild to change the uniqueness constraint.
+          await db.execute('''
+            CREATE TABLE categories_new (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id TEXT,
+              name TEXT NOT NULL,
+              type TEXT NOT NULL,
+              is_default INTEGER NOT NULL DEFAULT 0,
+              UNIQUE(user_id, name, type)
+            )
+          ''');
+
+          await db.execute('''
+            INSERT INTO categories_new (id, user_id, name, type, is_default)
+            SELECT id, NULL, name, type, is_default
+            FROM categories
+          ''');
+
+          await db.execute('DROP TABLE categories');
+
+          await db.execute('ALTER TABLE categories_new RENAME TO categories');
+
+          // Budgets: preserve existing records.
+          await db.execute('ALTER TABLE budgets ADD COLUMN user_id TEXT');
+
+          await db.execute('DROP INDEX IF EXISTS unique_monthly_budget');
+
+          await db.execute('''
+            CREATE UNIQUE INDEX unique_monthly_budget
+            ON budgets (
+              user_id,
+              IFNULL(category, '__overall__'),
+              month,
+              year
+            )
+          ''');
         }
       },
     );
@@ -60,36 +104,13 @@ class AppDatabase {
     await db.execute('''
       CREATE TABLE categories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT,
         name TEXT NOT NULL,
         type TEXT NOT NULL,
         is_default INTEGER NOT NULL DEFAULT 0,
-        UNIQUE(name, type)
+        UNIQUE(user_id, name, type)
       )
     ''');
-  }
-
-  Future<void> _insertDefaultCategories(DatabaseExecutor db) async {
-    final defaultCategories = [
-      {'name': 'Food', 'type': 'expense'},
-      {'name': 'Transport', 'type': 'expense'},
-      {'name': 'Shopping', 'type': 'expense'},
-      {'name': 'Bills', 'type': 'expense'},
-      {'name': 'Entertainment', 'type': 'expense'},
-      {'name': 'Health', 'type': 'expense'},
-      {'name': 'Other', 'type': 'expense'},
-      {'name': 'Salary', 'type': 'income'},
-      {'name': 'Business', 'type': 'income'},
-      {'name': 'Investment', 'type': 'income'},
-      {'name': 'Other', 'type': 'income'},
-    ];
-
-    for (final category in defaultCategories) {
-      await db.insert('categories', {
-        'name': category['name'],
-        'type': category['type'],
-        'is_default': 1,
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
   }
 
   Future<void> _createBudgetsTable(DatabaseExecutor db) async {
@@ -99,13 +120,15 @@ class AppDatabase {
         category TEXT,
         amount REAL NOT NULL CHECK(amount > 0),
         month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
-        year INTEGER NOT NULL
+        year INTEGER NOT NULL,
+        user_id TEXT
       )
     ''');
 
     await db.execute('''
       CREATE UNIQUE INDEX unique_monthly_budget
       ON budgets (
+        user_id,
         IFNULL(category, '__overall__'),
         month,
         year

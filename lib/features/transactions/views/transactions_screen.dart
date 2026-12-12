@@ -12,7 +12,16 @@ class TransactionsScreen extends ConsumerWidget {
     final transactionsAsync = ref.watch(transactionsProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Transactions')),
+      appBar: AppBar(
+        title: const Text('Transactions'),
+        actions: [
+          IconButton(
+            tooltip: 'Manage Categories',
+            icon: const Icon(Icons.category_outlined),
+            onPressed: () => context.push('/categories'),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push('/add-transaction'),
         icon: const Icon(Icons.add),
@@ -71,8 +80,6 @@ class TransactionsScreen extends ConsumerWidget {
                       PopupMenuButton<String>(
                         onSelected: (value) {
                           if (value == 'edit') {
-                            debugPrint('EDIT TITLE: ${transaction.title}');
-                            debugPrint('EDIT ID: ${transaction.id}');
                             context.push(
                               '/add-transaction',
                               extra: transaction,

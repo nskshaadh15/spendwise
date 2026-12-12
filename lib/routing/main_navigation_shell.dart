@@ -14,9 +14,11 @@ class MainNavigationShell extends StatelessWidget {
 
     if (location.startsWith('/transactions')) {
       selectedIndex = 1;
+    } else if (location.startsWith('/categories')) {
+      selectedIndex = 1;
     } else if (location.startsWith('/budgets')) {
       selectedIndex = 2;
-    } else if (location.startsWith('/categories')) {
+    } else if (location.startsWith('/reports')) {
       selectedIndex = 3;
     }
 
@@ -39,7 +41,7 @@ class MainNavigationShell extends StatelessWidget {
               context.go('/budgets');
               break;
             case 3:
-              context.go('/categories');
+              context.go('/reports');
               break;
           }
         },
@@ -60,9 +62,9 @@ class MainNavigationShell extends StatelessWidget {
             label: 'Budgets',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.category_outlined),
-            activeIcon: Icon(Icons.category),
-            label: 'Categories',
+            icon: Icon(Icons.bar_chart_outlined),
+            activeIcon: Icon(Icons.bar_chart),
+            label: 'Reports',
           ),
         ],
       ),

@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../features/reports/views/reports_screen.dart';
+
 import '../data/models/transaction_model.dart';
 import '../features/auth/views/login_screen.dart';
 import '../features/auth/views/register_screen.dart';
@@ -75,6 +77,10 @@ final appRouter = GoRouter(
         GoRoute(
           path: '/categories',
           builder: (context, state) => const CategoriesScreen(),
+        ),
+        GoRoute(
+          path: '/reports',
+          builder: (context, state) => const ReportsScreen(),
         ),
       ],
     ),

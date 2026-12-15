@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../transactions/viewmodels/transaction_provider.dart';
 
 class DashboardScreen extends ConsumerWidget {
@@ -100,7 +101,7 @@ class DashboardScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildHeader(),
+                  _buildHeader(context),
                   const SizedBox(height: 28),
 
                   _buildBalanceCard(balance),
@@ -162,7 +163,8 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildHeader() {
+  // Dashboard header
+  Widget _buildHeader(BuildContext context) {
     return Row(
       children: [
         const Expanded(
@@ -185,22 +187,51 @@ class DashboardScreen extends ConsumerWidget {
             ],
           ),
         ),
+
+        // Notification icon
         Container(
-          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(14),
           ),
-          child: const Icon(
-            Icons.notifications_none_rounded,
-            color: Color(0xFF18233B),
-            size: 25,
+          child: IconButton(
+            tooltip: 'Notifications',
+            icon: const Icon(
+              Icons.notifications_none_rounded,
+              color: Color(0xFF18233B),
+              size: 25,
+            ),
+            onPressed: () {
+              // Notification functionality can be added later.
+            },
+          ),
+        ),
+
+        const SizedBox(width: 10),
+
+        // Profile icon
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: IconButton(
+            tooltip: 'My Profile',
+            icon: const Icon(
+              Icons.person_outline_rounded,
+              color: Color(0xFF18233B),
+              size: 25,
+            ),
+            onPressed: () {
+              context.push('/profile');
+            },
           ),
         ),
       ],
     );
   }
 
+  // Balance card
   Widget _buildBalanceCard(double balance) {
     return Container(
       width: double.infinity,
@@ -246,6 +277,7 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  // Income and expense summary
   Widget _buildFinancialSummary(double income, double expenses) {
     return Row(
       children: [
@@ -270,6 +302,7 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  // Section heading
   Widget _buildSectionHeader(String title) {
     return Text(
       title,
@@ -281,6 +314,7 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  // Monthly overview
   Widget _buildMonthlyOverview(double monthlyExpenses) {
     return Container(
       width: double.infinity,
@@ -315,6 +349,7 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
+  // Empty transactions message
   Widget _buildEmptyTransactions() {
     return Container(
       width: double.infinity,
@@ -346,6 +381,7 @@ class DashboardScreen extends ConsumerWidget {
   }
 }
 
+// Summary card component
 class SummaryCard extends StatelessWidget {
   final String title;
   final String amount;
@@ -396,6 +432,7 @@ class SummaryCard extends StatelessWidget {
   }
 }
 
+// Recent transaction item component
 class TransactionItem extends StatelessWidget {
   final String title;
   final String category;

@@ -16,8 +16,21 @@ final transactionsProvider =
 
 class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
   @override
-  Future<List<TransactionModel>> build() {
-    return ref.read(transactionRepositoryProvider).getTransactions();
+  Future<List<TransactionModel>> build() async {
+    final repository = ref.read(transactionRepositoryProvider);
+
+    // Load local data first.
+    await repository.getTransactions();
+
+    // Attempt cloud synchronisation.
+    try {
+      await repository.syncAll();
+    } catch (error) {
+      // Keep local data available if cloud sync fails.
+    }
+
+    // Return refreshed local data.
+    return repository.getTransactions();
   }
 
   // CREATE
@@ -43,6 +56,19 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     final repository = ref.read(transactionRepositoryProvider);
 
     await repository.deleteTransaction(id);
+
+    state = AsyncData(await repository.getTransactions());
+  }
+
+  // MANUAL REFRESH AND TWO-WAY SYNC
+  Future<void> refreshAndSync() async {
+    final repository = ref.read(transactionRepositoryProvider);
+
+    try {
+      await repository.syncAll();
+    } catch (error) {
+      // Keep the locally stored transactions.
+    }
 
     state = AsyncData(await repository.getTransactions());
   }

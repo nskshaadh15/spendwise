@@ -83,7 +83,6 @@ class TransactionRepository {
     final remoteId = record['remote_id'] as String?;
     final oldStatus = record['sync_status'] as String?;
 
-    // Historical records are not uploaded automatically.
     final newStatus = remoteId == null || oldStatus == 'local_only'
         ? 'local_only'
         : 'pending';
@@ -109,14 +108,14 @@ class TransactionRepository {
     return result;
   }
 
-  // DELETE: Queue cloud deletion for cloud-linked records.
+  // DELETE: Mark the local transaction for cloud soft deletion.
   Future<int> deleteTransaction(int id) async {
     final db = await _appDatabase.database;
     final userId = _userId;
 
     final existing = await db.query(
       'financial_transactions',
-      columns: ['remote_id'],
+      columns: ['remote_id', 'sync_status'],
       where: 'id = ? AND user_id = ? AND is_deleted = 0',
       whereArgs: [id, userId],
       limit: 1,
@@ -124,9 +123,12 @@ class TransactionRepository {
 
     if (existing.isEmpty) return 0;
 
-    final remoteId = existing.first['remote_id'] as String?;
+    final record = existing.first;
+    final remoteId = record['remote_id'] as String?;
+    final status = record['sync_status'] as String?;
 
-    if (remoteId == null) {
+    // Local-only records have no cloud record.
+    if (remoteId == null || status == 'local_only') {
       return db.delete(
         'financial_transactions',
         where: 'id = ? AND user_id = ?',
@@ -148,7 +150,7 @@ class TransactionRepository {
     return result;
   }
 
-  // UPLOAD / UPDATE / DELETE pending cloud changes.
+  // UPLOAD pending local changes.
   Future<void> syncPendingChanges() async {
     final db = await _appDatabase.database;
     final userId = _userId;
@@ -162,7 +164,7 @@ class TransactionRepository {
       whereArgs: [userId],
     );
 
-    debugPrint('Starting transaction sync...');
+    debugPrint('Starting transaction upload...');
     debugPrint('Pending records: ${pendingRecords.length}');
 
     for (final record in pendingRecords) {
@@ -171,25 +173,37 @@ class TransactionRepository {
       final status = record['sync_status'] as String;
 
       if (remoteId == null) {
-        debugPrint('Skipping local record $localId: missing remote ID.');
+        debugPrint('Skipping record $localId: missing remote ID.');
         continue;
       }
 
       try {
         if (status == 'pending_delete') {
-          await _supabase
+          final response = await _supabase
               .from('transactions')
-              .delete()
+              .update({'is_deleted': true})
               .eq('id', remoteId)
-              .eq('user_id', userId);
+              .eq('user_id', userId)
+              .select('id, is_deleted');
 
-          await db.delete(
+          debugPrint('SOFT DELETE RESPONSE: $response');
+
+          if (response.isEmpty) {
+            debugPrint(
+              'SOFT DELETE FAILED: No matching cloud record found. '
+              'Remote ID: $remoteId',
+            );
+            continue;
+          }
+
+          await db.update(
             'financial_transactions',
+            {'is_deleted': 1, 'sync_status': 'synced'},
             where: 'id = ? AND user_id = ?',
             whereArgs: [localId, userId],
           );
 
-          debugPrint('Cloud deletion successful: $remoteId');
+          debugPrint('SOFT DELETE VERIFIED: $remoteId');
           continue;
         }
 
@@ -205,6 +219,7 @@ class TransactionRepository {
               .split('T')
               .first,
           'note': record['note'],
+          'is_deleted': false,
         };
 
         await _supabase.from('transactions').upsert(payload, onConflict: 'id');
@@ -218,11 +233,125 @@ class TransactionRepository {
 
         debugPrint('Cloud upload successful: $remoteId');
       } catch (error, stackTrace) {
-        debugPrint('TRANSACTION SYNC FAILED: $error');
+        debugPrint('TRANSACTION UPLOAD FAILED: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
     }
 
-    debugPrint('Transaction sync finished.');
+    debugPrint('Transaction upload finished.');
+  }
+
+  // DOWNLOAD: Merge cloud records into SQLite.
+  Future<void> downloadCloudTransactions() async {
+    final db = await _appDatabase.database;
+    final userId = _userId;
+
+    try {
+      final cloudRecords = await _supabase
+          .from('transactions')
+          .select()
+          .eq('user_id', userId);
+
+      debugPrint('Cloud transactions found: ${cloudRecords.length}');
+
+      for (final cloudRecord in cloudRecords) {
+        final remoteId = cloudRecord['id'] as String;
+        final cloudDeleted = cloudRecord['is_deleted'] == true;
+
+        final existing = await db.query(
+          'financial_transactions',
+          where: 'remote_id = ? AND user_id = ?',
+          whereArgs: [remoteId, userId],
+          limit: 1,
+        );
+
+        // Handle cloud deletion.
+        if (cloudDeleted) {
+          if (existing.isNotEmpty) {
+            final localRecord = existing.first;
+            final localStatus = localRecord['sync_status'] as String?;
+
+            // Do not overwrite pending local changes.
+            if (localStatus == 'synced' || localStatus == 'local_only') {
+              await db.update(
+                'financial_transactions',
+                {'is_deleted': 1, 'sync_status': 'synced'},
+                where: 'id = ? AND user_id = ?',
+                whereArgs: [localRecord['id'], userId],
+              );
+
+              debugPrint('Applied cloud deletion: $remoteId');
+            }
+          }
+
+          continue;
+        }
+
+        final transactionDate = DateTime.parse(
+          cloudRecord['transaction_date'] as String,
+        );
+
+        final localData = {
+          'user_id': userId,
+          'title': cloudRecord['title'],
+          'amount': (cloudRecord['amount'] as num).toDouble(),
+          'type': cloudRecord['type'],
+          'category': cloudRecord['category'],
+          'date': transactionDate.toIso8601String(),
+          'note': cloudRecord['note'],
+          'remote_id': remoteId,
+          'sync_status': 'synced',
+          'is_deleted': 0,
+        };
+
+        if (existing.isEmpty) {
+          await db.insert(
+            'financial_transactions',
+            localData,
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+
+          debugPrint('Downloaded transaction: $remoteId');
+        } else {
+          final localRecord = existing.first;
+          final localId = localRecord['id'] as int;
+          final localStatus = localRecord['sync_status'] as String?;
+
+          // Preserve unsynchronised local changes.
+          if (localStatus != 'synced') {
+            debugPrint(
+              'Preserving local transaction $localId '
+              'with status $localStatus',
+            );
+            continue;
+          }
+
+          await db.update(
+            'financial_transactions',
+            localData,
+            where: 'id = ? AND user_id = ?',
+            whereArgs: [localId, userId],
+          );
+
+          debugPrint('Updated local transaction: $remoteId');
+        }
+      }
+
+      debugPrint('Cloud download finished.');
+    } catch (error, stackTrace) {
+      debugPrint('TRANSACTION DOWNLOAD FAILED: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  // FULL TWO-WAY SYNCHRONISATION.
+  Future<void> syncAll() async {
+    debugPrint('========== FULL TRANSACTION SYNC ==========');
+
+    await syncPendingChanges();
+    await downloadCloudTransactions();
+
+    debugPrint('Full transaction sync finished.');
+    debugPrint('===========================================');
   }
 }

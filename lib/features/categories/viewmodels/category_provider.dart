@@ -14,8 +14,24 @@ final categoriesProvider =
 
 class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
   @override
-  Future<List<CategoryModel>> build() {
-    return ref.read(categoryRepositoryProvider).getCategories();
+  Future<List<CategoryModel>> build() async {
+    final repository = ref.read(categoryRepositoryProvider);
+
+    // Synchronise cloud categories before loading local data.
+    await repository.syncAll();
+
+    return repository.getCategories();
+  }
+
+  Future<void> refreshAndSync() async {
+    final repository = ref.read(categoryRepositoryProvider);
+
+    state = const AsyncLoading();
+
+    state = await AsyncValue.guard(() async {
+      await repository.syncAll();
+      return repository.getCategories();
+    });
   }
 
   Future<void> addCategory(CategoryModel category) async {

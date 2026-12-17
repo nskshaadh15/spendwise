@@ -24,7 +24,6 @@ class BudgetRepository {
     return userId;
   }
 
-  // Get budgets for a specific month and year.
   Future<List<BudgetModel>> getBudgets({
     required int month,
     required int year,
@@ -41,7 +40,6 @@ class BudgetRepository {
     return result.map(BudgetModel.fromMap).toList();
   }
 
-  // Get one budget by category, month and year.
   Future<BudgetModel?> getBudget({
     required String? category,
     required int month,
@@ -65,7 +63,6 @@ class BudgetRepository {
     return BudgetModel.fromMap(result.first);
   }
 
-  // Add a new budget locally, then attempt cloud sync.
   Future<int> addBudget(BudgetModel budget) async {
     final db = await _db;
     final userId = _userId;
@@ -88,7 +85,6 @@ class BudgetRepository {
     return localId;
   }
 
-  // Update a budget locally, then attempt cloud sync.
   Future<int> updateBudget(BudgetModel budget) async {
     if (budget.id == null) {
       throw ArgumentError('Budget ID is required for updating.');
@@ -136,7 +132,6 @@ class BudgetRepository {
     return result;
   }
 
-  // Delete a budget locally and remotely when applicable.
   Future<int> deleteBudget(int id) async {
     final db = await _db;
     final userId = _userId;
@@ -155,7 +150,6 @@ class BudgetRepository {
     final remoteId = record['remote_id'] as String?;
     final status = record['sync_status'] as String?;
 
-    // Old local-only records have no cloud record to delete.
     if (remoteId == null || status == 'local_only') {
       return db.delete(
         'budgets',
@@ -164,7 +158,6 @@ class BudgetRepository {
       );
     }
 
-    // Keep the local row until cloud deletion succeeds.
     final result = await db.update(
       'budgets',
       {'is_deleted': 1, 'sync_status': 'pending_delete'},
@@ -179,7 +172,7 @@ class BudgetRepository {
     return result;
   }
 
-  // Upload pending budget changes to Supabase.
+  // Upload pending local changes to Supabase.
   Future<void> syncPendingChanges() async {
     final db = await _db;
     final userId = _userId;
@@ -190,7 +183,7 @@ class BudgetRepository {
       whereArgs: [userId],
     );
 
-    debugPrint('========== BUDGET SYNC ==========');
+    debugPrint('========== BUDGET UPLOAD ==========');
     debugPrint('Pending budgets: ${pendingRecords.length}');
 
     for (final record in pendingRecords) {
@@ -205,19 +198,26 @@ class BudgetRepository {
 
       try {
         if (status == 'pending_delete') {
-          await _supabase
+          final response = await _supabase
               .from('budgets')
-              .delete()
+              .update({'is_deleted': true})
               .eq('id', remoteId)
-              .eq('user_id', userId);
+              .eq('user_id', userId)
+              .select('id');
 
-          await db.delete(
+          if (response.isEmpty) {
+            debugPrint('Budget deletion not confirmed: $remoteId');
+            continue;
+          }
+
+          await db.update(
             'budgets',
+            {'sync_status': 'synced'},
             where: 'id = ? AND user_id = ?',
             whereArgs: [localId, userId],
           );
 
-          debugPrint('Budget cloud deletion successful: $remoteId');
+          debugPrint('Budget soft deletion synced: $remoteId');
           continue;
         }
 
@@ -228,6 +228,7 @@ class BudgetRepository {
           'amount': record['amount'],
           'month': record['month'],
           'year': record['year'],
+          'is_deleted': false,
         };
 
         await _supabase.from('budgets').upsert(payload, onConflict: 'id');
@@ -239,18 +240,150 @@ class BudgetRepository {
           whereArgs: [localId, userId],
         );
 
-        debugPrint('Budget cloud upload successful: $remoteId');
+        debugPrint('Budget upload successful: $remoteId');
       } catch (error, stackTrace) {
-        debugPrint('BUDGET SYNC FAILED: $error');
+        debugPrint('BUDGET UPLOAD FAILED: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
     }
 
-    debugPrint('Budget sync finished.');
-    debugPrint('=================================');
+    debugPrint('Budget upload finished.');
+    debugPrint('==================================');
   }
 
-  // Calculate spending for a specific month.
+  // Download cloud budgets without overwriting pending local changes.
+  Future<void> downloadCloudBudgets() async {
+    final db = await _db;
+    final userId = _userId;
+
+    try {
+      final cloudBudgets = await _supabase
+          .from('budgets')
+          .select()
+          .eq('user_id', userId);
+
+      debugPrint('Cloud budgets found: ${cloudBudgets.length}');
+
+      for (final cloud in cloudBudgets) {
+        final remoteId = cloud['id'] as String;
+        final isDeleted = cloud['is_deleted'] == true;
+
+        final localRecords = await db.query(
+          'budgets',
+          where: 'remote_id = ? AND user_id = ?',
+          whereArgs: [remoteId, userId],
+          limit: 1,
+        );
+
+        if (localRecords.isNotEmpty) {
+          final local = localRecords.first;
+          final localId = local['id'] as int;
+          final localStatus = local['sync_status'] as String?;
+
+          // Do not overwrite changes waiting to upload.
+          if (localStatus == 'pending' || localStatus == 'pending_delete') {
+            continue;
+          }
+
+          if (isDeleted) {
+            await db.update(
+              'budgets',
+              {'is_deleted': 1, 'sync_status': 'synced'},
+              where: 'id = ? AND user_id = ?',
+              whereArgs: [localId, userId],
+            );
+
+            debugPrint('Local budget deletion applied: $remoteId');
+          } else {
+            await db.update(
+              'budgets',
+              {
+                'category': cloud['category'],
+                'amount': (cloud['amount'] as num).toDouble(),
+                'month': cloud['month'],
+                'year': cloud['year'],
+                'is_deleted': 0,
+                'sync_status': 'synced',
+              },
+              where: 'id = ? AND user_id = ?',
+              whereArgs: [localId, userId],
+            );
+
+            debugPrint('Local budget updated: $remoteId');
+          }
+
+          continue;
+        }
+
+        // Do not download deleted records that are not on this device.
+        if (isDeleted) continue;
+
+        // Check for a local budget with the same natural key.
+        final matchingLocal = await db.query(
+          'budgets',
+          where: '''
+            user_id = ?
+            AND month = ?
+            AND year = ?
+            AND category IS ?
+            AND is_deleted = 0
+          ''',
+          whereArgs: [userId, cloud['month'], cloud['year'], cloud['category']],
+          limit: 1,
+        );
+
+        if (matchingLocal.isNotEmpty) {
+          final local = matchingLocal.first;
+          final localStatus = local['sync_status'] as String?;
+
+          // Preserve local unsynced or local-only budgets.
+          if (localStatus != 'synced') continue;
+
+          await db.update(
+            'budgets',
+            {
+              'remote_id': remoteId,
+              'category': cloud['category'],
+              'amount': (cloud['amount'] as num).toDouble(),
+              'month': cloud['month'],
+              'year': cloud['year'],
+              'sync_status': 'synced',
+              'is_deleted': 0,
+            },
+            where: 'id = ? AND user_id = ?',
+            whereArgs: [local['id'], userId],
+          );
+
+          continue;
+        }
+
+        await db.insert('budgets', {
+          'user_id': userId,
+          'remote_id': remoteId,
+          'category': cloud['category'],
+          'amount': (cloud['amount'] as num).toDouble(),
+          'month': cloud['month'],
+          'year': cloud['year'],
+          'sync_status': 'synced',
+          'is_deleted': 0,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+
+        debugPrint('New cloud budget downloaded: $remoteId');
+      }
+
+      debugPrint('Cloud budget download finished.');
+    } catch (error, stackTrace) {
+      debugPrint('BUDGET DOWNLOAD FAILED: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  // Complete two-way budget synchronisation.
+  Future<void> syncAll() async {
+    await syncPendingChanges();
+    await downloadCloudBudgets();
+  }
+
   Future<double> getSpentAmount({
     required String? category,
     required int month,

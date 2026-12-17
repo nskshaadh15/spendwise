@@ -36,7 +36,7 @@ class CategoryRepository {
   };
 
   // Seed default categories locally.
-  // Default categories are not uploaded to Supabase.
+  // Default categories are never uploaded to Supabase.
   Future<void> seedDefaultCategories() async {
     final db = await _appDatabase.database;
     final userId = _userId;
@@ -89,7 +89,7 @@ class CategoryRepository {
     return result.map(CategoryModel.fromMap).toList();
   }
 
-  // Add a category locally, then sync to Supabase.
+  // Add a custom category locally, then attempt cloud sync.
   Future<void> addCategory(CategoryModel category) async {
     final name = category.name.trim();
 
@@ -129,6 +129,10 @@ class CategoryRepository {
       throw Exception('Category name cannot be empty.');
     }
 
+    if (!['income', 'expense'].contains(category.type)) {
+      throw Exception('Invalid category type.');
+    }
+
     final db = await _appDatabase.database;
     final userId = _userId;
 
@@ -159,7 +163,7 @@ class CategoryRepository {
 
     final updatedRows = await db.update(
       'categories',
-      {'name': name, 'sync_status': newStatus},
+      {'name': name, 'type': category.type, 'sync_status': newStatus},
       where: 'id = ? AND user_id = ?',
       whereArgs: [category.id, userId],
     );
@@ -209,7 +213,7 @@ class CategoryRepository {
       return;
     }
 
-    // Keep the row until cloud deletion succeeds.
+    // Mark for deletion and retain the local row until confirmed.
     await db.update(
       'categories',
       {'is_deleted': 1, 'sync_status': 'pending_delete'},
@@ -220,7 +224,7 @@ class CategoryRepository {
     await syncPendingChanges();
   }
 
-  // Upload pending custom category changes to Supabase.
+  // Upload pending custom category changes.
   Future<void> syncPendingChanges() async {
     final db = await _appDatabase.database;
     final userId = _userId;
@@ -235,7 +239,7 @@ class CategoryRepository {
       whereArgs: [userId],
     );
 
-    debugPrint('========== CATEGORY SYNC ==========');
+    debugPrint('========== CATEGORY UPLOAD ==========');
     debugPrint('Pending categories: ${pendingRecords.length}');
 
     for (final record in pendingRecords) {
@@ -250,19 +254,27 @@ class CategoryRepository {
 
       try {
         if (status == 'pending_delete') {
-          await _supabase
+          final response = await _supabase
               .from('categories')
-              .delete()
+              .update({'is_deleted': true})
               .eq('id', remoteId)
-              .eq('user_id', userId);
+              .eq('user_id', userId)
+              .eq('is_default', false)
+              .select('id');
 
-          await db.delete(
+          if (response.isEmpty) {
+            debugPrint('Category deletion not confirmed: $remoteId');
+            continue;
+          }
+
+          await db.update(
             'categories',
+            {'sync_status': 'synced'},
             where: 'id = ? AND user_id = ?',
             whereArgs: [localId, userId],
           );
 
-          debugPrint('Category cloud deletion successful: $remoteId');
+          debugPrint('Category soft deletion synced: $remoteId');
           continue;
         }
 
@@ -272,6 +284,7 @@ class CategoryRepository {
           'name': record['name'],
           'type': record['type'],
           'is_default': false,
+          'is_deleted': false,
         };
 
         await _supabase.from('categories').upsert(payload, onConflict: 'id');
@@ -283,14 +296,138 @@ class CategoryRepository {
           whereArgs: [localId, userId],
         );
 
-        debugPrint('Category cloud upload successful: $remoteId');
+        debugPrint('Category upload successful: $remoteId');
       } catch (error, stackTrace) {
-        debugPrint('CATEGORY SYNC FAILED: $error');
+        debugPrint('CATEGORY UPLOAD FAILED: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
     }
 
-    debugPrint('Category sync finished.');
-    debugPrint('===================================');
+    debugPrint('Category upload finished.');
+    debugPrint('=====================================');
+  }
+
+  // Download custom categories from Supabase.
+  Future<void> downloadCloudCategories() async {
+    final db = await _appDatabase.database;
+    final userId = _userId;
+
+    try {
+      final cloudCategories = await _supabase
+          .from('categories')
+          .select()
+          .eq('user_id', userId)
+          .eq('is_default', false);
+
+      debugPrint('Cloud custom categories found: ${cloudCategories.length}');
+
+      for (final cloud in cloudCategories) {
+        final remoteId = cloud['id'] as String;
+        final isDeleted = cloud['is_deleted'] == true;
+
+        final localRecords = await db.query(
+          'categories',
+          where: 'remote_id = ? AND user_id = ?',
+          whereArgs: [remoteId, userId],
+          limit: 1,
+        );
+
+        if (localRecords.isNotEmpty) {
+          final local = localRecords.first;
+          final localId = local['id'] as int;
+          final localStatus = local['sync_status'] as String?;
+
+          // Preserve local changes waiting to upload.
+          if (localStatus == 'pending' || localStatus == 'pending_delete') {
+            continue;
+          }
+
+          if (isDeleted) {
+            await db.update(
+              'categories',
+              {'is_deleted': 1, 'sync_status': 'synced'},
+              where: 'id = ? AND user_id = ?',
+              whereArgs: [localId, userId],
+            );
+
+            debugPrint('Local category deletion applied: $remoteId');
+          } else {
+            await db.update(
+              'categories',
+              {
+                'name': cloud['name'],
+                'type': cloud['type'],
+                'is_default': 0,
+                'is_deleted': 0,
+                'sync_status': 'synced',
+              },
+              where: 'id = ? AND user_id = ?',
+              whereArgs: [localId, userId],
+            );
+
+            debugPrint('Local category updated: $remoteId');
+          }
+
+          continue;
+        }
+
+        if (isDeleted) continue;
+
+        // Check for an existing custom category with the same name and type.
+        final matchingLocal = await db.query(
+          'categories',
+          where: '''
+            user_id = ?
+            AND name = ?
+            AND type = ?
+            AND is_default = 0
+            AND is_deleted = 0
+          ''',
+          whereArgs: [userId, cloud['name'], cloud['type']],
+          limit: 1,
+        );
+
+        if (matchingLocal.isNotEmpty) {
+          final local = matchingLocal.first;
+          final localStatus = local['sync_status'] as String?;
+
+          // Link an identical local-only category to its cloud record.
+          // Do not overwrite pending local changes.
+          if (localStatus == 'local_only') {
+            await db.update(
+              'categories',
+              {'remote_id': remoteId, 'sync_status': 'synced'},
+              where: 'id = ? AND user_id = ?',
+              whereArgs: [local['id'], userId],
+            );
+          }
+
+          continue;
+        }
+
+        await db.insert('categories', {
+          'user_id': userId,
+          'name': cloud['name'],
+          'type': cloud['type'],
+          'is_default': 0,
+          'remote_id': remoteId,
+          'sync_status': 'synced',
+          'is_deleted': 0,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+
+        debugPrint('New cloud category downloaded: $remoteId');
+      }
+
+      debugPrint('Cloud category download finished.');
+    } catch (error, stackTrace) {
+      debugPrint('CATEGORY DOWNLOAD FAILED: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  // Complete two-way category synchronisation.
+  Future<void> syncAll() async {
+    await syncPendingChanges();
+    await downloadCloudCategories();
   }
 }

@@ -95,7 +95,7 @@ class SyncManager with WidgetsBindingObserver {
 
       // Budgets: upload pending changes.
       try {
-        await _budgetRepository.syncPendingChanges();
+        await _budgetRepository.syncAll();
       } catch (error, stackTrace) {
         debugPrint('Budget sync error: $error');
         debugPrintStack(stackTrace: stackTrace);
@@ -103,7 +103,7 @@ class SyncManager with WidgetsBindingObserver {
 
       // Categories: upload pending changes.
       try {
-        await _categoryRepository.syncPendingChanges();
+        await _categoryRepository.syncAll();
       } catch (error, stackTrace) {
         debugPrint('Category sync error: $error');
         debugPrintStack(stackTrace: stackTrace);

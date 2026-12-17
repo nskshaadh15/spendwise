@@ -7,7 +7,6 @@ import '../models/transaction_model.dart';
 class TransactionRepository {
   final AppDatabase _appDatabase = AppDatabase.instance;
 
-  // Get the currently authenticated user's ID.
   String get _userId {
     final userId = Supabase.instance.client.auth.currentUser?.id;
 
@@ -18,13 +17,16 @@ class TransactionRepository {
     return userId;
   }
 
-  // CREATE: Save a transaction for the logged-in user.
+  // CREATE: Save locally and mark for cloud synchronisation.
   Future<int> addTransaction(TransactionModel transaction) async {
     final db = await _appDatabase.database;
 
     final data = transaction.toMap()
       ..remove('id')
-      ..['user_id'] = _userId;
+      ..['user_id'] = _userId
+      ..['remote_id'] = null
+      ..['sync_status'] = 'pending'
+      ..['is_deleted'] = 0;
 
     return db.insert(
       'financial_transactions',
@@ -33,13 +35,13 @@ class TransactionRepository {
     );
   }
 
-  // READ: Get only the logged-in user's transactions.
+  // READ: Return active transactions for the current user.
   Future<List<TransactionModel>> getTransactions() async {
     final db = await _appDatabase.database;
 
     final maps = await db.query(
       'financial_transactions',
-      where: 'user_id = ?',
+      where: 'user_id = ? AND is_deleted = 0',
       whereArgs: [_userId],
       orderBy: 'date DESC',
     );
@@ -47,7 +49,7 @@ class TransactionRepository {
     return maps.map(TransactionModel.fromMap).toList();
   }
 
-  // UPDATE: Update only the logged-in user's transaction.
+  // UPDATE: Save locally and mark for synchronisation.
   Future<int> updateTransaction(TransactionModel transaction) async {
     if (transaction.id == null) {
       throw ArgumentError('Transaction ID is required for updating.');
@@ -57,23 +59,26 @@ class TransactionRepository {
 
     final data = transaction.toMap()
       ..remove('id')
-      ..['user_id'] = _userId;
+      ..['user_id'] = _userId
+      ..['sync_status'] = 'pending'
+      ..['is_deleted'] = 0;
 
     return db.update(
       'financial_transactions',
       data,
-      where: 'id = ? AND user_id = ?',
+      where: 'id = ? AND user_id = ? AND is_deleted = 0',
       whereArgs: [transaction.id, _userId],
     );
   }
 
-  // DELETE: Delete only the logged-in user's transaction.
+  // DELETE: Soft-delete so the cloud deletion can happen later.
   Future<int> deleteTransaction(int id) async {
     final db = await _appDatabase.database;
 
-    return db.delete(
+    return db.update(
       'financial_transactions',
-      where: 'id = ? AND user_id = ?',
+      {'is_deleted': 1, 'sync_status': 'pending_delete'},
+      where: 'id = ? AND user_id = ? AND is_deleted = 0',
       whereArgs: [id, _userId],
     );
   }

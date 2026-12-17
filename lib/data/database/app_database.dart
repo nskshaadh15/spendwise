@@ -23,7 +23,7 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 4,
+      version: 5,
 
       onCreate: (db, version) async {
         await db.execute('''
@@ -35,12 +35,19 @@ class AppDatabase {
             type TEXT NOT NULL,
             category TEXT NOT NULL,
             date TEXT NOT NULL,
-            note TEXT
+            note TEXT,
+            remote_id TEXT,
+            sync_status TEXT NOT NULL DEFAULT 'pending',
+            is_deleted INTEGER NOT NULL DEFAULT 0
           )
         ''');
 
-        await _createCategoriesTable(db);
+        await db.execute('''
+          CREATE UNIQUE INDEX unique_transaction_remote_id
+          ON financial_transactions(remote_id)
+        ''');
 
+        await _createCategoriesTable(db);
         await _createBudgetsTable(db);
       },
 
@@ -54,12 +61,10 @@ class AppDatabase {
         }
 
         if (oldVersion < 4) {
-          // Transactions: preserve existing records.
           await db.execute(
             'ALTER TABLE financial_transactions ADD COLUMN user_id TEXT',
           );
 
-          // Categories: rebuild to change the uniqueness constraint.
           await db.execute('''
             CREATE TABLE categories_new (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,7 +86,6 @@ class AppDatabase {
 
           await db.execute('ALTER TABLE categories_new RENAME TO categories');
 
-          // Budgets: preserve existing records.
           await db.execute('ALTER TABLE budgets ADD COLUMN user_id TEXT');
 
           await db.execute('DROP INDEX IF EXISTS unique_monthly_budget');
@@ -94,6 +98,36 @@ class AppDatabase {
               month,
               year
             )
+          ''');
+        }
+
+        if (oldVersion < 5) {
+          await db.execute(
+            'ALTER TABLE financial_transactions ADD COLUMN remote_id TEXT',
+          );
+
+          await db.execute('''
+            ALTER TABLE financial_transactions
+            ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'pending'
+          ''');
+
+          await db.execute('''
+            ALTER TABLE financial_transactions
+            ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0
+          ''');
+
+          // Do not automatically assign old records to an account.
+          await db.execute('''
+            UPDATE financial_transactions
+            SET sync_status = CASE
+              WHEN user_id IS NULL THEN 'local_only'
+              ELSE 'pending'
+            END
+          ''');
+
+          await db.execute('''
+            CREATE UNIQUE INDEX unique_transaction_remote_id
+            ON financial_transactions(remote_id)
           ''');
         }
       },

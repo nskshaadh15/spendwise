@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/services/supabase_connection_test.dart';
+
 import 'package:go_router/go_router.dart';
 
 import '../viewmodels/auth_provider.dart';
@@ -44,7 +46,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Login successful!')));
 
-        // Authentication routing will be added next.
+        final connected = await SupabaseConnectionTest.test();
+
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              connected
+                  ? 'Supabase connection successful!'
+                  : 'Supabase connection failed. Check debug console.',
+            ),
+          ),
+        );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(

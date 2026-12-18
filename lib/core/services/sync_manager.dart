@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'sync_events.dart';
+
 import 'package:flutter/widgets.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
@@ -25,16 +27,14 @@ class SyncManager with WidgetsBindingObserver {
 
   bool _initialized = false;
   bool _syncInProgress = false;
+  bool _syncRequested = false;
 
-  // Initialize automatic synchronisation.
   Future<void> initialize() async {
     if (_initialized) return;
 
     _initialized = true;
-
     WidgetsBinding.instance.addObserver(this);
 
-    // Listen for connectivity changes.
     _subscription = _connectivity.onConnectivityChanged.listen(
       (results) {
         final hasNetwork = results.any(
@@ -53,11 +53,10 @@ class SyncManager with WidgetsBindingObserver {
       },
     );
 
-    // Attempt synchronisation when the app starts.
+    // Initial synchronisation.
     await syncAll();
   }
 
-  // Retry when the app returns to the foreground.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -66,50 +65,58 @@ class SyncManager with WidgetsBindingObserver {
     }
   }
 
-  // Synchronise all modules.
   Future<void> syncAll() async {
+    // Queue another sync if one is already running.
     if (_syncInProgress) {
-      debugPrint('Sync already running. Skipping duplicate request.');
+      debugPrint('Sync already running. Queueing another sync.');
+      _syncRequested = true;
       return;
     }
 
     _syncInProgress = true;
 
     try {
-      final hasNetwork = await _connectivity.hasConnection();
+      do {
+        // Reset the queued request before starting this cycle.
+        _syncRequested = false;
 
-      if (!hasNetwork) {
-        debugPrint('No network. Sync postponed.');
-        return;
-      }
+        final hasNetwork = await _connectivity.hasConnection();
 
-      debugPrint('========== STARTING APP SYNC ==========');
+        if (!hasNetwork) {
+          debugPrint('No network. Sync postponed.');
+          break;
+        }
 
-      // Transactions: upload and download.
-      try {
-        await _transactionRepository.syncAll();
-      } catch (error, stackTrace) {
-        debugPrint('Transaction sync error: $error');
-        debugPrintStack(stackTrace: stackTrace);
-      }
+        debugPrint('========== STARTING APP SYNC ==========');
 
-      // Budgets: upload pending changes.
-      try {
-        await _budgetRepository.syncAll();
-      } catch (error, stackTrace) {
-        debugPrint('Budget sync error: $error');
-        debugPrintStack(stackTrace: stackTrace);
-      }
+        try {
+          await _transactionRepository.syncAll();
+        } catch (error, stackTrace) {
+          debugPrint('Transaction sync error: $error');
+          debugPrintStack(stackTrace: stackTrace);
+        }
 
-      // Categories: upload pending changes.
-      try {
-        await _categoryRepository.syncAll();
-      } catch (error, stackTrace) {
-        debugPrint('Category sync error: $error');
-        debugPrintStack(stackTrace: stackTrace);
-      }
+        try {
+          await _budgetRepository.syncAll();
+        } catch (error, stackTrace) {
+          debugPrint('Budget sync error: $error');
+          debugPrintStack(stackTrace: stackTrace);
+        }
 
-      debugPrint('========== APP SYNC FINISHED ==========');
+        try {
+          await _categoryRepository.syncAll();
+        } catch (error, stackTrace) {
+          debugPrint('Category sync error: $error');
+          debugPrintStack(stackTrace: stackTrace);
+        }
+
+        // Notify active providers to reload their local data.
+        SyncEvents.notifySyncCompleted();
+
+        debugPrint('========== APP SYNC FINISHED ==========');
+
+        // Repeat once if another request arrived during this cycle.
+      } while (_syncRequested);
     } catch (error, stackTrace) {
       debugPrint('General sync error: $error');
       debugPrintStack(stackTrace: stackTrace);
@@ -118,7 +125,6 @@ class SyncManager with WidgetsBindingObserver {
     }
   }
 
-  // Stop listeners when no longer required.
   Future<void> dispose() async {
     await _subscription?.cancel();
     _subscription = null;

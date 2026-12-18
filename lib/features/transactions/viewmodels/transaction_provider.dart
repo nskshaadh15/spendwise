@@ -1,35 +1,42 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/services/sync_events.dart';
 import '../../../data/models/transaction_model.dart';
 import '../../../data/repositories/transaction_repository.dart';
 
-// Repository provider
 final transactionRepositoryProvider = Provider<TransactionRepository>((ref) {
   return TransactionRepository();
 });
 
-// Transactions state provider
 final transactionsProvider =
     AsyncNotifierProvider<TransactionsNotifier, List<TransactionModel>>(
       TransactionsNotifier.new,
     );
 
 class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
+  StreamSubscription<void>? _syncSubscription;
+
   @override
   Future<List<TransactionModel>> build() async {
     final repository = ref.read(transactionRepositoryProvider);
 
-    // Load local data first.
-    await repository.getTransactions();
+    // Listen for background sync completion.
+    _syncSubscription = SyncEvents.onSyncCompleted.listen((_) async {
+      try {
+        final transactions = await repository.getTransactions();
+        state = AsyncData(transactions);
+      } catch (error) {
+        // Keep the existing state if refreshing fails.
+      }
+    });
 
-    // Attempt cloud synchronisation.
-    try {
-      await repository.syncAll();
-    } catch (error) {
-      // Keep local data available if cloud sync fails.
-    }
+    ref.onDispose(() {
+      _syncSubscription?.cancel();
+    });
 
-    // Return refreshed local data.
+    // Load locally stored transactions.
     return repository.getTransactions();
   }
 
@@ -38,7 +45,6 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     final repository = ref.read(transactionRepositoryProvider);
 
     await repository.addTransaction(transaction);
-
     state = AsyncData(await repository.getTransactions());
   }
 
@@ -47,7 +53,6 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     final repository = ref.read(transactionRepositoryProvider);
 
     await repository.updateTransaction(transaction);
-
     state = AsyncData(await repository.getTransactions());
   }
 
@@ -56,7 +61,6 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     final repository = ref.read(transactionRepositoryProvider);
 
     await repository.deleteTransaction(id);
-
     state = AsyncData(await repository.getTransactions());
   }
 
@@ -67,7 +71,7 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     try {
       await repository.syncAll();
     } catch (error) {
-      // Keep the locally stored transactions.
+      // Keep locally stored transactions.
     }
 
     state = AsyncData(await repository.getTransactions());

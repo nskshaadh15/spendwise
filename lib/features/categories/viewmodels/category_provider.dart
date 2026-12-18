@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/services/sync_events.dart';
 import '../../../data/models/category_model.dart';
 import '../../../data/repositories/category_repository.dart';
 
@@ -13,13 +16,27 @@ final categoriesProvider =
     );
 
 class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
+  StreamSubscription<void>? _syncSubscription;
+
   @override
   Future<List<CategoryModel>> build() async {
     final repository = ref.read(categoryRepositoryProvider);
 
-    // Synchronise cloud categories before loading local data.
-    await repository.syncAll();
+    // Listen for background synchronisation.
+    _syncSubscription = SyncEvents.onSyncCompleted.listen((_) async {
+      try {
+        final categories = await repository.getCategories();
+        state = AsyncData(categories);
+      } catch (error) {
+        // Preserve the existing state if refreshing fails.
+      }
+    });
 
+    ref.onDispose(() {
+      _syncSubscription?.cancel();
+    });
+
+    // Load locally stored categories.
     return repository.getCategories();
   }
 

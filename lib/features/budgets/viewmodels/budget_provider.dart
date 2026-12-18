@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/services/sync_events.dart';
 import '../../../data/models/budget_model.dart';
 import '../../../data/repositories/budget_repository.dart';
 
@@ -18,6 +21,8 @@ class BudgetsNotifier extends AsyncNotifier<List<BudgetModel>> {
   late int _selectedMonth;
   late int _selectedYear;
 
+  StreamSubscription<void>? _syncSubscription;
+
   @override
   Future<List<BudgetModel>> build() async {
     _repository = ref.read(budgetRepositoryProvider);
@@ -26,6 +31,24 @@ class BudgetsNotifier extends AsyncNotifier<List<BudgetModel>> {
 
     _selectedMonth = now.month;
     _selectedYear = now.year;
+
+    // Listen for background synchronisation.
+    _syncSubscription = SyncEvents.onSyncCompleted.listen((_) async {
+      try {
+        final budgets = await _repository.getBudgets(
+          month: _selectedMonth,
+          year: _selectedYear,
+        );
+
+        state = AsyncData(budgets);
+      } catch (error) {
+        // Preserve the current state if refresh fails.
+      }
+    });
+
+    ref.onDispose(() {
+      _syncSubscription?.cancel();
+    });
 
     return _repository.getBudgets(month: _selectedMonth, year: _selectedYear);
   }
